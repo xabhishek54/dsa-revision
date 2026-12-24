@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>DSA Revision Tracker — Striver's A2Z</title>
+  <meta name="description" content="A calm, mobile-friendly spaced cycle revision tracker for Striver's A2Z DSA notes and C++ solutions stored on GitHub." />
+  <meta name="theme-color" content="#0F766E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github.min.css" id="hljs-theme-light" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" id="hljs-theme-dark" disabled />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="m9 10 2 2 4-4" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1 class="brand-title">DSA Revision</h1>
+            <span class="brand-subtitle" id="source-badge">Demo data</span>
+          </div>
+        </div>
+
+        <nav class="desktop-nav" aria-label="Primary navigation">
+          <button type="button" class="nav-btn active" data-view="today" id="nav-today-desktop">Today</button>
+          <button type="button" class="nav-btn" data-view="queue" id="nav-queue-desktop">Queue</button>
+          <button type="button" class="nav-btn" data-view="history" id="nav-history-desktop">History</button>
+          <button type="button" class="nav-btn" data-view="settings" id="nav-settings-desktop">Settings</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button type="button" class="icon-btn" id="sync-btn" title="Sync repository" aria-label="Sync repository">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+              <path d="M3 3v5h5" />
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+              <path d="M16 16h5v5" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="theme-toggle" title="Toggle theme" aria-label="Toggle dark mode">
+            <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+            </svg>
+            <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2m-7.07-14.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-14.07 7.07 1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Demo Notice Banner -->
+      <div class="demo-banner" id="demo-banner" role="status">
+        <div class="demo-banner-text">
+          <strong>Previewing sample notes</strong> — shaped like your repo folders. Connect your GitHub repo or pick a local folder in Settings.
+        </div>
+        <button type="button" class="btn-link" id="demo-connect-btn">Connect repo →</button>
+      </div>
+
+      <!-- TODAY VIEW -->
+      <section class="view active" id="view-today" aria-label="Today's revision">
+        <div class="today-grid">
+          <!-- Primary Pick Card -->
+          <div class="pick-column">
+            <div class="section-label-row">
+              <span class="section-label">Up next for revision</span>
+              <span class="cycle-pill" id="cycle-pill">Cycle 1</span>
+            </div>
+
+            <article class="pick-card" id="pick-card">
+              <div class="pick-card-header">
+                <span class="topic-tag" id="pick-folder">Binary Search</span>
+                <span class="problem-num" id="pick-num">#47</span>
+              </div>
+              <h2 class="pick-title" id="pick-title">First &amp; Last Occurrence, Rotated Search</h2>
+              <p class="pick-meta" id="pick-meta">1 note · 2 C++ files</p>
+
+              <div class="file-chips" id="pick-files"></div>
+
+              <div class="pick-actions">
+                <button type="button" class="btn btn-primary btn-lg" id="open-note-btn">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                  </svg>
+                  Open note
+                </button>
+                <button type="button" class="btn btn-secondary btn-lg" id="mark-done-btn">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                  Mark revised
+                </button>
+              </div>
+
+              <div class="pick-footer-actions">
+                <button type="button" class="btn-subtle" id="skip-btn">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22" />
+                    <path d="m18 2 4 4-4 4" />
+                    <path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2" />
+                    <path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8" />
+                    <path d="m18 14 4 4-4 4" />
+                  </svg>
+                  Pick another
+                </button>
+                <a class="btn-subtle" id="github-link-btn" href="#" target="_blank" rel="noopener noreferrer">
+                  View on GitHub
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M15 3h6v6" />
+                    <path d="M10 14 21 3" />
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                  </svg>
+                </a>
+              </div>
+            </article>
+
+            <!-- Goal Reached Banner -->
+            <div class="goal-card" id="goal-card" hidden>
+              <div class="goal-check" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              </div>
+              <div>
+                <strong>Daily target complete!</strong>
+                <p id="goal-card-text">You hit your goal for today. Feel free to stop here or keep going with the next pick above.</p>
+              </div>
+            </div>
+
+            <!-- Recently Revised Today -->
+            <div class="today-log-wrap" id="today-log-wrap">
+              <div class="section-label-row">
+                <span class="section-label">Revised today</span>
+                <span class="muted-count" id="today-log-count">0</span>
+              </div>
+              <div class="today-log-list" id="today-log-list">
+                <p class="empty-inline">Nothing revised yet today — start with the pick above.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Progress & Pace Side Column -->
+          <aside class="stats-column" aria-label="Revision progress and pace">
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Today's target</h3>
+                <span class="mono-strong" id="today-ratio">0 / 2</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill" id="today-progress-fill" style="width: 0%"></div>
+              </div>
+              <div class="stat-row-pair">
+                <div class="mini-stat">
+                  <span class="mini-stat-value" id="streak-value">0</span>
+                  <span class="mini-stat-label">Day streak</span>
+                </div>
+                <div class="mini-stat">
+                  <span class="mini-stat-value" id="total-revisions-value">0</span>
+                  <span class="mini-stat-label">Total revisions</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Cycle estimate</h3>
+                <span class="mono-strong" id="cycle-ratio">0 / 0</span>
+              </div>
+              <div class="progress-track">
+                <div class="progress-fill progress-fill-subtle" id="cycle-progress-fill" style="width: 0%"></div>
+              </div>
+
+              <div class="pace-control">
+                <div class="pace-label-row">
+                  <label for="pace-slider">Daily pace</label>
+                  <div class="pace-input-wrap">
+                    <input type="number" id="pace-input" min="1" max="30" value="2" aria-label="Questions per day" />
+                    <span>/ day</span>
+                  </div>
+                </div>
+                <input type="range" id="pace-slider" min="1" max="15" value="2" class="slider" />
+              </div>
+
+              <div class="eta-summary">
+                <div class="eta-primary">
+                  <span class="eta-days" id="eta-days">—</span>
+                  <span class="eta-unit" id="eta-unit">days left</span>
+                </div>
+                <p class="eta-date" id="eta-date">Estimated finish: —</p>
+                <p class="eta-breakdown" id="eta-breakdown">0 remaining in this cycle</p>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- QUEUE VIEW -->
+      <section class="view" id="view-queue" aria-label="All problems queue">
+        <div class="view-header">
+          <div>
+            <h2>Revision queue</h2>
+            <p class="view-subtitle" id="queue-summary">0 problems across 0 topics</p>
+          </div>
+          <div class="queue-controls">
+            <input type="search" id="queue-search" class="text-input" placeholder="Search problem or folder..." aria-label="Search problems" />
+            <select id="queue-topic-filter" class="select-input" aria-label="Filter by topic">
+              <option value="all">All topics</option>
+            </select>
+            <select id="queue-status-filter" class="select-input" aria-label="Filter by status">
+              <option value="all">All statuses</option>
+              <option value="remaining">Remaining</option>
+              <option value="revised">Revised this cycle</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="topic-bars" id="topic-bars"></div>
+        <div class="queue-list" id="queue-list"></div>
+      </section>
+
+      <!-- HISTORY VIEW -->
+      <section class="view" id="view-history" aria-label="Revision history">
+        <div class="view-header">
+          <div>
+            <h2>Revision history</h2>
+            <p class="view-subtitle" id="history-summary">Track every day you revised</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="export-history-btn">Export JSON</button>
+        </div>
+        <div class="history-list" id="history-list"></div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section class="view" id="view-settings" aria-label="Settings and sync">
+        <div class="view-header">
+          <div>
+            <h2>Settings &amp; repo sync</h2>
+            <p class="view-subtitle">Connect your Striver A2Z GitHub repository or load a local folder</p>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <div class="panel">
+            <h3>GitHub repository</h3>
+            <p class="panel-desc">Reads your folders and groups each lecture number with its <code>.md</code> note and <code>.cpp</code> files automatically.</p>
+
+            <form id="github-form" class="form-stack">
+              <div class="field">
+                <label for="gh-repo">Repository (owner/repo)</label>
+                <input type="text" id="gh-repo" class="text-input" placeholder="e.g. xabhishek54/striver-a2z-dsa" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="gh-branch">Branch</label>
+                <input type="text" id="gh-branch" class="text-input" placeholder="main" value="main" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="gh-token">Personal access token <span class="optional-tag">(only for private repos)</span></label>
+                <input type="password" id="gh-token" class="text-input" placeholder="github_pat_... (stored only in this browser)" autocomplete="off" />
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" id="gh-save-sync-btn">Save &amp; sync</button>
+                <button type="button" class="btn btn-secondary" id="gh-clear-btn">Disconnect</button>
+              </div>
+              <p class="form-status" id="gh-status" role="status"></p>
+            </form>
+          </div>
+
+          <div class="panel">
+            <h3>Local folder mode</h3>
+            <p class="panel-desc">Prefer studying offline without a token? Select your cloned DSA folder directly — nothing leaves your device.</p>
+            <div class="form-actions">
+              <label class="btn btn-secondary file-btn" for="local-folder-input">
+                Choose folder
+                <input type="file" id="local-folder-input" webkitdirectory directory multiple hidden />
+              </label>
+              <button type="button" class="btn-subtle" id="load-demo-btn">Load sample data</button>
+            </div>
+            <p class="form-status" id="local-status" role="status"></p>
+
+            <hr class="panel-divider" />
+
+            <h3>Backup &amp; transfer</h3>
+            <p class="panel-desc">Export your cycle progress as JSON to move between your phone and laptop.</p>
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" id="export-btn">Export progress</button>
+              <label class="btn btn-secondary file-btn" for="import-input">
+                Import progress
+                <input type="file" id="import-input" accept=".json,application/json" hidden />
+              </label>
+            </div>
+            <p class="form-status" id="backup-status" role="status"></p>
+          </div>
+
+          <div class="panel panel-wide">
+            <h3>Cycle controls</h3>
+            <p class="panel-desc">Your shuffled cycle picks random unrevised problems without repeats until every problem is done, then automatically starts a fresh round.</p>
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" id="reshuffle-btn">Reshuffle remaining</button>
+              <button type="button" class="btn btn-secondary" id="new-cycle-btn">Start next cycle</button>
+              <button type="button" class="btn btn-danger-ghost" id="reset-all-btn">Reset all progress</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      <button type="button" class="mobile-nav-btn active" data-view="today" id="nav-today-mobile">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+        <span>Today</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="queue" id="nav-queue-mobile">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6" />
+          <line x1="8" y1="12" x2="21" y2="12" />
+          <line x1="8" y1="18" x2="21" y2="18" />
+          <line x1="3" y1="6" x2="3.01" y2="6" />
+          <line x1="3" y1="12" x2="3.01" y2="12" />
+          <line x1="3" y1="18" x2="3.01" y2="18" />
+        </svg>
+        <span>Queue</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="history" id="nav-history-mobile">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </svg>
+        <span>History</span>
+      </button>
+      <button type="button" class="mobile-nav-btn" data-view="settings" id="nav-settings-mobile">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+        </svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Reader Modal -->
+  <div class="modal-backdrop" id="reader-modal" role="dialog" aria-modal="true" aria-labelledby="reader-title" hidden>
+    <div class="modal-sheet">
+      <div class="reader-header">
+        <div class="reader-title-group">
+          <div class="reader-meta-row">
+            <span class="topic-tag" id="reader-folder">Topic</span>
+            <span class="problem-num" id="reader-num">#0</span>
+          </div>
+          <h2 id="reader-title" class="reader-title">Problem title</h2>
+        </div>
+        <div class="reader-header-actions">
+          <a class="icon-btn" id="reader-github-link" href="#" target="_blank" rel="noopener noreferrer" title="Open file on GitHub" aria-label="Open on GitHub">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3h6v6" />
+              <path d="M10 14 21 3" />
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            </svg>
+          </a>
+          <button type="button" class="icon-btn" id="reader-close-btn" title="Close reader" aria-label="Close reader">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="reader-tabs" id="reader-tabs" role="tablist"></div>
+
+      <div class="reader-body" id="reader-body">
+        <div class="reader-loading" id="reader-loading">Loading note...</div>
+        <article class="markdown-body" id="reader-markdown" hidden></article>
+        <div class="code-viewer" id="reader-code-wrap" hidden>
+          <div class="code-toolbar">
+            <span class="code-filename" id="reader-code-filename"></span>
+            <button type="button" class="btn-subtle" id="copy-code-btn">Copy code</button>
+          </div>
+          <pre><code id="reader-code" class="language-cpp"></code></pre>
+        </div>
+      </div>
+
+      <div class="reader-footer">
+        <button type="button" class="btn btn-secondary" id="reader-skip-btn">Close</button>
+        <button type="button" class="btn btn-primary" id="reader-mark-btn">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          Mark revised
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked@14.1.2/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/core.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/cpp.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/java.min.js"></script>
+  <script src="sample-data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
