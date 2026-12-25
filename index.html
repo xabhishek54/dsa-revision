@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Revision Tracker</title>
   <meta name="description" content="Private, token-gated shuffled-cycle revision tracker backed by a GitHub repository and secret Gist sync." />
-  <meta name="theme-color" content="#3b6a56" />
+  <meta name="theme-color" content="#f4f1ea" id="theme-color-meta" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github.min.css" id="hljs-theme-light" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" id="hljs-theme-dark" disabled />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/styles/github.min.css" id="hljs-theme-light" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/styles/github-dark.min.css" id="hljs-theme-dark" disabled />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -429,7 +430,7 @@
 
   <!-- Reader Modal -->
   <div class="modal-backdrop" id="reader-modal" role="dialog" aria-modal="true" aria-labelledby="reader-title" hidden>
-    <div class="modal-sheet">
+    <div class="modal-sheet" id="reader-sheet">
       <div class="reader-header">
         <div class="reader-title-group">
           <div class="reader-meta-row">
@@ -442,6 +443,20 @@
           <button type="button" class="icon-btn star-icon-btn" id="reader-hard-btn" title="Toggle hard" aria-label="Toggle hard">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn reader-fullscreen-btn" id="reader-fullscreen-btn" title="Toggle full screen (F)" aria-label="Toggle full screen" aria-pressed="false">
+            <svg class="icon-expand" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+            <svg class="icon-collapse" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 14 10 14 10 20" />
+              <polyline points="20 10 14 10 14 4" />
+              <line x1="14" y1="10" x2="21" y2="3" />
+              <line x1="3" y1="21" x2="10" y2="14" />
             </svg>
           </button>
           <a class="icon-btn" id="reader-github-link" href="#" target="_blank" rel="noopener noreferrer" title="Open file on GitHub" aria-label="Open on GitHub">
@@ -459,17 +474,35 @@
         </div>
       </div>
 
-      <div class="reader-tabs" id="reader-tabs" role="tablist"></div>
+      <div class="reader-tabs-row">
+        <div class="reader-tabs" id="reader-tabs" role="tablist"></div>
+        <div class="reader-tools" aria-label="Reading text size">
+          <button type="button" class="reader-tool-btn" id="font-dec-btn" title="Smaller text" aria-label="Decrease text size">A−</button>
+          <button type="button" class="reader-tool-btn" id="font-inc-btn" title="Larger text" aria-label="Increase text size">A+</button>
+        </div>
+      </div>
+
+      <div class="reader-progress-track" aria-hidden="true">
+        <div class="reader-progress-fill" id="reader-progress-fill"></div>
+      </div>
 
       <div class="reader-body" id="reader-body">
-        <div class="reader-loading" id="reader-loading">Loading...</div>
-        <article class="markdown-body" id="reader-markdown" hidden></article>
-        <div class="code-viewer" id="reader-code-wrap" hidden>
-          <div class="code-toolbar">
-            <span class="code-filename" id="reader-code-filename"></span>
-            <button type="button" class="btn-subtle" id="copy-code-btn">Copy code</button>
+        <div class="reader-content-inner" id="reader-content-inner">
+          <div class="reader-loading" id="reader-loading">Loading...</div>
+          <article class="markdown-body" id="reader-markdown" hidden></article>
+          <div class="code-viewer" id="reader-code-wrap" hidden>
+            <div class="code-toolbar">
+              <div class="code-toolbar-left">
+                <span class="code-lang-badge" id="reader-code-lang">CODE</span>
+                <span class="code-filename" id="reader-code-filename"></span>
+              </div>
+              <div class="code-toolbar-actions">
+                <button type="button" class="code-action-btn" id="toggle-wrap-btn" aria-pressed="true" title="Toggle line wrapping">Wrap: On</button>
+                <button type="button" class="code-action-btn" id="copy-code-btn">Copy</button>
+              </div>
+            </div>
+            <pre><code id="reader-code" class="language-cpp"></code></pre>
           </div>
-          <pre><code id="reader-code" class="language-cpp"></code></pre>
         </div>
       </div>
 
@@ -479,7 +512,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 6 9 17l-5-5" />
           </svg>
-          Mark revised
+          <span id="reader-mark-label">Mark revised</span>
         </button>
       </div>
     </div>
@@ -489,10 +522,17 @@
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/marked@14.1.2/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/core.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/cpp.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/python.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/languages/java.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/highlight.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/cpp.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/python.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/java.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/javascript.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/typescript.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/go.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/rust.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/bash.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.10.0/build/languages/json.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
