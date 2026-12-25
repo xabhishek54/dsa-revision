@@ -12,8 +12,9 @@ No repository names, filenames, or note contents are bundled here. The app opens
 - **Shuffled cycle** — picks random unrevised items without repeats until the entire cycle is finished, then reshuffles automatically.
 - **Topic filter & Hard priority** — filter today's pick to a specific folder, and star tough items so they reappear sooner.
 - **Live pace & ETA** — adjust your daily target to update remaining days and your estimated completion date.
-- **Built-in viewer** — renders Markdown notes and syntax-highlighted code inside the app.
-- **Keyboard shortcuts** — `Enter` / `O` open, `D` mark revised, `S` skip, `H` toggle hard, `Esc` close reader.
+- **Built-in viewer** — renders Markdown notes with **KaTeX LaTeX math** (`$$...$$`, `\[...\]`, `\(...\)`, `$...$`), syntax-highlighted code with **soft line wrapping by default** (plus a Wrap / Scroll toggle and copy button), text-size controls (`A−` / `A+`), and a reading progress bar.
+- **Full-screen reading** — edge-to-edge full-screen reader on mobile with safe-area support, plus an expandable full-screen toggle on desktop.
+- **Keyboard shortcuts** — `Enter` / `O` open, `D` mark revised, `S` skip, `H` toggle hard, `F` toggle full screen in reader, `Esc` close reader.
 
 ## Setup
 
