@@ -764,6 +764,19 @@ a:hover {
   white-space: nowrap;
 }
 
+.log-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.topic-card-hard {
+  color: var(--amber);
+  font-weight: 600;
+  margin-left: 4px;
+}
+
 /* =====================================================================
    Stats Side Column & Soft Tonal Panels
    ===================================================================== */

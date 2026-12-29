@@ -1152,6 +1152,43 @@
         )
         .join("");
     }
+
+    const hardItems = progress.hardIds
+      .map((id) => problems.find((p) => p.id === id))
+      .filter(Boolean);
+    document.getElementById("today-hard-count").textContent = String(hardItems.length);
+    const todayHardEl = document.getElementById("today-hard-list");
+    if (hardItems.length === 0) {
+      todayHardEl.innerHTML = `<p class="empty-inline">No starred items yet. Tap Star on any problem to revisit it sooner.</p>`;
+    } else {
+      todayHardEl.innerHTML = hardItems
+        .map(
+          (p) => `
+          <div class="log-row">
+            <div class="log-row-main">
+              <span class="problem-num">${p.number !== null ? `#${p.number}` : "·"}</span>
+              <span class="log-row-title">${escapeHtml(p.title)}</span>
+            </div>
+            <div class="log-row-actions">
+              <span class="log-row-topic">${escapeHtml(p.folder)}</span>
+              <button type="button" class="icon-btn star-icon-btn is-hard" data-hard-unstar="${escapeHtml(p.id)}" title="Remove star" aria-label="Remove star">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                </svg>
+              </button>
+              <button type="button" class="btn-subtle" data-hard-open="${escapeHtml(p.id)}">Open</button>
+            </div>
+          </div>`
+        )
+        .join("");
+
+      todayHardEl.querySelectorAll("[data-hard-unstar]").forEach((btn) => {
+        btn.addEventListener("click", () => toggleHard(btn.dataset.hardUnstar));
+      });
+      todayHardEl.querySelectorAll("[data-hard-open]").forEach((btn) => {
+        btn.addEventListener("click", () => openReader(btn.dataset.hardOpen, 0));
+      });
+    }
   }
 
   function renderQueue() {
@@ -1172,12 +1209,13 @@
       .map((topic) => {
         const items = problems.filter((p) => p.folder === topic);
         const done = items.filter((p) => progress.revisedInCycle[p.id]).length;
+        const hardCount = items.filter((p) => isHard(p.id)).length;
         const pct = items.length ? Math.round((done / items.length) * 100) : 0;
         return `
           <button type="button" class="topic-card ${topic === progress.queueTopic ? "selected" : ""}" data-topic="${escapeHtml(topic)}">
             <div class="topic-card-top">
               <span class="topic-card-name">${escapeHtml(topic)}</span>
-              <span class="topic-card-count">${done}/${items.length}</span>
+              <span class="topic-card-count">${done}/${items.length}${hardCount ? `<span class="topic-card-hard">★${hardCount}</span>` : ""}</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill" style="width:${pct}%"></div>
@@ -1196,6 +1234,16 @@
 
     const query = (document.getElementById("queue-search").value || "").trim().toLowerCase();
     const statusFilter = document.getElementById("queue-status-filter").value;
+
+    const totalHard = problems.filter((p) => isHard(p.id)).length;
+    const starredBtn = document.getElementById("queue-starred-btn");
+    const starredLabel = document.getElementById("queue-starred-label");
+    if (starredLabel) starredLabel.textContent = `Starred (${totalHard})`;
+    if (starredBtn) {
+      const active = statusFilter === "hard";
+      starredBtn.classList.toggle("is-hard", active);
+      starredBtn.setAttribute("aria-pressed", String(active));
+    }
 
     const filtered = problems.filter((p) => {
       if (progress.queueTopic !== "all" && p.folder !== progress.queueTopic) return false;
@@ -1823,6 +1871,11 @@
       renderQueue();
     });
     document.getElementById("queue-status-filter").addEventListener("change", renderQueue);
+    document.getElementById("queue-starred-btn").addEventListener("click", () => {
+      const sel = document.getElementById("queue-status-filter");
+      sel.value = sel.value === "hard" ? "all" : "hard";
+      renderQueue();
+    });
 
     // Settings form
     document.getElementById("settings-form").addEventListener("submit", async (e) => {

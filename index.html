@@ -232,6 +232,15 @@
               </div>
               <div class="today-log-list" id="today-log-list"></div>
             </div>
+
+            <!-- Starred / Hard Items -->
+            <div class="today-log-wrap">
+              <div class="section-label-row">
+                <span class="section-label">Starred / Hard</span>
+                <span class="muted-count" id="today-hard-count">0</span>
+              </div>
+              <div class="today-log-list" id="today-hard-list"></div>
+            </div>
           </div>
 
           <!-- Side Stats Column -->
@@ -307,6 +316,12 @@
               <option value="revised">Revised this cycle</option>
               <option value="hard">Hard / starred</option>
             </select>
+            <button type="button" id="queue-starred-btn" class="star-btn" aria-pressed="false" title="Show only starred items">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+              </svg>
+              <span id="queue-starred-label">Starred (0)</span>
+            </button>
           </div>
         </div>
 
