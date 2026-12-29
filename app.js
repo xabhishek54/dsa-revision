@@ -12,9 +12,14 @@
   const SESSION_CFG_KEY = "rev_tracker_cfg_v2";
   const LOCAL_CFG_KEY = "rev_tracker_cfg_v2";
   const PROGRESS_KEY = "rev_tracker_progress_v2";
+  const PENDING_SYNC_KEY = "rev_tracker_pending_sync_v2";
   const THEME_KEY = "rev_tracker_theme";
+  const FONT_SCALE_KEY = "rev_tracker_font_scale_v2";
+  const CODE_WRAP_KEY = "rev_tracker_code_wrap_v2";
   const GIST_FILENAME = "revision-progress.json";
   const GIST_DESCRIPTION = "Revision tracker progress";
+  const IDB_NAME = "rev_tracker_offline_v1";
+  const IDB_VERSION = 1;
 
   const CODE_EXTS = new Set(["cpp", "cc", "cxx", "c", "h", "hpp", "py", "java", "js", "ts", "go", "rs"]);
   const IGNORE_ROOT = new Set(["readme.md", ".gitignore", "license", "license.md"]);
@@ -28,6 +33,10 @@
   let activeReaderTab = 0;
   let lastUndoSnapshot = null;
   let gistSaveTimer = null;
+  let dbPromise = null;
+  let prefetchToken = 0;
+  let readerFontScale = 1;
+  let codeWrapEnabled = true;
 
   let progress = defaultProgress();
 
@@ -85,6 +94,111 @@
     localStorage.removeItem(LOCAL_CFG_KEY);
   }
 
+  function hasPendingGistSync() {
+    try {
+      return localStorage.getItem(PENDING_SYNC_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function setPendingGistSync(flag) {
+    try {
+      if (flag) localStorage.setItem(PENDING_SYNC_KEY, "1");
+      else localStorage.removeItem(PENDING_SYNC_KEY);
+    } catch {
+      // ignore
+    }
+  }
+
+  // ===================================================================
+  // IndexedDB Offline Cache (Trees & File Contents)
+  // ===================================================================
+
+  function openOfflineDb() {
+    if (dbPromise) return dbPromise;
+    if (typeof indexedDB === "undefined") {
+      return Promise.resolve(null);
+    }
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("trees")) {
+            db.createObjectStore("trees", { keyPath: "key" });
+          }
+          if (!db.objectStoreNames.contains("files")) {
+            db.createObjectStore("files", { keyPath: "key" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+
+  function idbGet(storeName, key) {
+    return openOfflineDb().then((db) => {
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(storeName, "readonly");
+          const req = tx.objectStore(storeName).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+  }
+
+  function idbPut(storeName, value) {
+    return openOfflineDb().then((db) => {
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(storeName, "readwrite");
+          const req = tx.objectStore(storeName).put(value);
+          req.onsuccess = () => resolve(true);
+          req.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+  }
+
+  async function getCachedTree(repo, branch) {
+    const rec = await idbGet("trees", `${repo}:${branch}`);
+    return rec && Array.isArray(rec.problems) ? rec.problems : null;
+  }
+
+  async function saveCachedTree(repo, branch, problemsList) {
+    await idbPut("trees", {
+      key: `${repo}:${branch}`,
+      problems: problemsList,
+      updatedAt: Date.now()
+    });
+  }
+
+  async function getCachedFileRecord(repo, branch, path) {
+    return idbGet("files", `${repo}:${branch}:${path}`);
+  }
+
+  async function saveCachedFileRecord(repo, branch, path, content, sha = "") {
+    await idbPut("files", {
+      key: `${repo}:${branch}:${path}`,
+      content,
+      sha: sha || "",
+      updatedAt: Date.now()
+    });
+  }
+
   function loadLocalProgress() {
     try {
       const raw = localStorage.getItem(PROGRESS_KEY);
@@ -117,7 +231,13 @@
       // ignore
     }
     if (syncRemote && isUnlocked && session && session.token) {
-      scheduleGistPush();
+      if (navigator.onLine) {
+        setPendingGistSync(true);
+        scheduleGistPush();
+      } else {
+        setPendingGistSync(true);
+        setSyncIndicator("Offline · Pending sync");
+      }
     }
   }
 
@@ -209,10 +329,12 @@
   // Repository Tree Grouping (by folder + leading number)
   // ===================================================================
 
-  function parseRepoFiles(paths) {
+  function parseRepoFiles(entries) {
     const groups = new Map();
 
-    for (const rawPath of paths) {
+    for (const item of entries) {
+      const rawPath = typeof item === "string" ? item : item.path;
+      const sha = typeof item === "string" ? "" : (item.sha || "");
       const cleanPath = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
       if (!cleanPath || cleanPath.startsWith(".git/")) continue;
 
@@ -238,7 +360,7 @@
       }
 
       const entry = groups.get(key);
-      const fileObj = { name: filename, path: cleanPath, ext, kind: isMd ? "md" : "code" };
+      const fileObj = { name: filename, path: cleanPath, ext, kind: isMd ? "md" : "code", sha };
       if (isMd) entry.notes.push(fileObj);
       else entry.codes.push(fileObj);
     }
@@ -313,35 +435,135 @@
     };
   }
 
+  function isAuthOrRepoError(err) {
+    return Boolean(err && (err.status === 401 || err.status === 403 || err.status === 404));
+  }
+
   async function fetchRepoTree(cfg) {
     const url = `https://api.github.com/repos/${cfg.repo}/git/trees/${encodeURIComponent(cfg.branch)}?recursive=1`;
     const res = await fetch(url, { headers: ghHeaders(cfg.token) });
     if (!res.ok) {
-      if (res.status === 401) throw new Error("Invalid or expired GitHub token.");
-      if (res.status === 403) throw new Error("Access denied. Check Contents: Read-only permission for this repo.");
-      if (res.status === 404) throw new Error("Repository or branch not found, or token lacks access.");
-      throw new Error(`GitHub API error (${res.status}).`);
+      let msg = `GitHub API error (${res.status}).`;
+      if (res.status === 401) msg = "Invalid or expired GitHub token.";
+      else if (res.status === 403) msg = "Access denied. Check Contents: Read-only permission for this repo.";
+      else if (res.status === 404) msg = "Repository or branch not found, or token lacks access.";
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
     }
     const data = await res.json();
-    const paths = (data.tree || []).filter((i) => i.type === "blob").map((i) => i.path);
-    const parsed = parseRepoFiles(paths);
+    const entries = (data.tree || [])
+      .filter((i) => i.type === "blob")
+      .map((i) => ({ path: i.path, sha: i.sha || "" }));
+    const parsed = parseRepoFiles(entries);
     if (parsed.length === 0) {
       throw new Error("Authenticated, but no markdown or code files were found on that branch.");
     }
     return parsed;
   }
 
+  async function fetchFileFromNetwork(fileObj, cfg = session) {
+    const encoded = fileObj.path.split("/").map(encodeURIComponent).join("/");
+    const url = `https://api.github.com/repos/${cfg.repo}/contents/${encoded}?ref=${encodeURIComponent(cfg.branch)}`;
+    const res = await fetch(url, { headers: ghHeaders(cfg.token, "application/vnd.github.raw+json") });
+    if (!res.ok) throw new Error(`Could not load ${fileObj.name} (${res.status}).`);
+    return res.text();
+  }
+
   async function fetchFileContent(fileObj) {
     const key = `${session.repo}:${session.branch}:${fileObj.path}`;
     if (contentCache.has(key)) return contentCache.get(key);
 
-    const encoded = fileObj.path.split("/").map(encodeURIComponent).join("/");
-    const url = `https://api.github.com/repos/${session.repo}/contents/${encoded}?ref=${encodeURIComponent(session.branch)}`;
-    const res = await fetch(url, { headers: ghHeaders(session.token, "application/vnd.github.raw+json") });
-    if (!res.ok) throw new Error(`Could not load ${fileObj.name} (${res.status}).`);
-    const text = await res.text();
-    contentCache.set(key, text);
-    return text;
+    // Check persistent IndexedDB offline cache
+    const cached = await getCachedFileRecord(session.repo, session.branch, fileObj.path);
+    if (cached && typeof cached.content === "string") {
+      // Use cache immediately when offline or when SHA matches
+      if (!navigator.onLine || !fileObj.sha || cached.sha === fileObj.sha) {
+        contentCache.set(key, cached.content);
+        return cached.content;
+      }
+    }
+
+    if (!navigator.onLine) {
+      if (cached && typeof cached.content === "string") {
+        contentCache.set(key, cached.content);
+        return cached.content;
+      }
+      throw new Error(`Offline: "${fileObj.name}" has not been cached yet.`);
+    }
+
+    try {
+      const text = await fetchFileFromNetwork(fileObj, session);
+      contentCache.set(key, text);
+      await saveCachedFileRecord(session.repo, session.branch, fileObj.path, text, fileObj.sha);
+      return text;
+    } catch (err) {
+      if (cached && typeof cached.content === "string") {
+        contentCache.set(key, cached.content);
+        return cached.content;
+      }
+      throw err;
+    }
+  }
+
+  async function prefetchRepoFiles(problemsList, cfg) {
+    if (!navigator.onLine || !cfg || !cfg.token) return;
+    const token = ++prefetchToken;
+    const allFiles = [];
+    for (const p of problemsList) {
+      for (const f of p.files) allFiles.push(f);
+    }
+
+    const toFetch = [];
+    for (const f of allFiles) {
+      if (token !== prefetchToken || !isUnlocked || !navigator.onLine) return;
+      const cached = await getCachedFileRecord(cfg.repo, cfg.branch, f.path);
+      if (!cached || (f.sha && cached.sha !== f.sha)) {
+        toFetch.push(f);
+      }
+    }
+
+    if (toFetch.length === 0) return;
+
+    let done = 0;
+    const concurrency = 4;
+    let index = 0;
+
+    async function worker() {
+      while (index < toFetch.length) {
+        if (token !== prefetchToken || !isUnlocked || !navigator.onLine) return;
+        const f = toFetch[index++];
+        try {
+          const text = await fetchFileFromNetwork(f, cfg);
+          const key = `${cfg.repo}:${cfg.branch}:${f.path}`;
+          contentCache.set(key, text);
+          await saveCachedFileRecord(cfg.repo, cfg.branch, f.path, text, f.sha);
+        } catch {
+          // Ignore individual file errors; reader will retry on demand
+        }
+        done += 1;
+        if (token === prefetchToken && isUnlocked && done % 5 === 0) {
+          setSyncIndicator(`Caching offline (${done}/${toFetch.length})…`);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, worker));
+    if (token === prefetchToken && isUnlocked) {
+      updateOnlineSyncIndicator();
+    }
+  }
+
+  function updateOnlineSyncIndicator() {
+    if (!navigator.onLine) {
+      setSyncIndicator(hasPendingGistSync() ? "Offline · Pending sync" : "Offline · Cached");
+    } else if (hasPendingGistSync()) {
+      setSyncIndicator("Pending sync…");
+    } else if (session && session.gistId) {
+      setSyncIndicator("Gist synced");
+    } else {
+      setSyncIndicator("Synced");
+    }
   }
 
   async function findOrPullGist(cfg) {
@@ -380,6 +602,11 @@
 
   async function pushProgressToGist() {
     if (!session || !session.token) return false;
+    if (!navigator.onLine) {
+      setPendingGistSync(true);
+      setSyncIndicator("Offline · Pending sync");
+      return false;
+    }
     setSyncIndicator("Syncing Gist…");
     try {
       const payload = {
@@ -402,6 +629,7 @@
           setSyncIndicator("Gist sync unavailable");
           return false;
         }
+        setPendingGistSync(false);
         setSyncIndicator("Gist synced");
         return true;
       }
@@ -419,16 +647,27 @@
       session.gistId = created.id;
       saveStoredConfig(session);
       renderSettings();
+      setPendingGistSync(false);
       setSyncIndicator("Gist synced");
       return true;
     } catch {
-      setSyncIndicator("Gist sync failed");
+      if (!navigator.onLine) {
+        setPendingGistSync(true);
+        setSyncIndicator("Offline · Pending sync");
+      } else {
+        setSyncIndicator("Gist sync failed");
+      }
       return false;
     }
   }
 
   function scheduleGistPush() {
     if (gistSaveTimer) clearTimeout(gistSaveTimer);
+    if (!navigator.onLine) {
+      setPendingGistSync(true);
+      setSyncIndicator("Offline · Pending sync");
+      return;
+    }
     setSyncIndicator("Pending sync…");
     gistSaveTimer = setTimeout(() => {
       pushProgressToGist();
@@ -441,8 +680,32 @@
   }
 
   // ===================================================================
-  // Unlock / Lock Flow
+  // Unlock / Lock Flow (Online + Offline-First)
   // ===================================================================
+
+  async function unlockFromCache(cfg) {
+    const repo = normalizeRepo(cfg.repo);
+    const branch = (cfg.branch || "main").trim() || "main";
+    const token = (cfg.token || "").trim();
+    const remember = Boolean(cfg.remember);
+    if (!repo || !token) return null;
+
+    const cachedProblems = await getCachedTree(repo, branch);
+    if (!cachedProblems || cachedProblems.length === 0) return null;
+
+    session = { repo, branch, token, gistId: (cfg.gistId || "").trim(), remember };
+    problems = cachedProblems;
+    progress = loadLocalProgress();
+    contentCache.clear();
+    reconcileQueueWithProblems();
+    isUnlocked = true;
+    saveProgress(false);
+
+    updateOnlineSyncIndicator();
+    showUnlockedShell();
+    renderAll();
+    return { total: problems.length, added: 0, offline: true };
+  }
 
   async function unlockAndSync(cfg) {
     const repo = normalizeRepo(cfg.repo);
@@ -458,14 +721,42 @@
     }
 
     const nextCfg = { repo, branch, token, gistId: (cfg.gistId || "").trim(), remember };
-    const fetchedProblems = await fetchRepoTree(nextCfg);
 
-    // Pull progress from private Gist (or local fallback if newer)
+    // If offline, try unlocking from cached tree in IndexedDB
+    if (!navigator.onLine) {
+      const offlineRes = await unlockFromCache(nextCfg);
+      if (offlineRes) {
+        saveStoredConfig(nextCfg);
+        return offlineRes;
+      }
+      throw new Error("You are offline and no cached notes exist yet. Connect once to sync.");
+    }
+
+    let fetchedProblems;
+    try {
+      fetchedProblems = await fetchRepoTree(nextCfg);
+    } catch (err) {
+      if (!isAuthOrRepoError(err)) {
+        const offlineRes = await unlockFromCache(nextCfg);
+        if (offlineRes) {
+          saveStoredConfig(nextCfg);
+          return offlineRes;
+        }
+      }
+      throw err;
+    }
+
+    await saveCachedTree(repo, branch, fetchedProblems);
+
+    // Pull progress from private Gist (or keep local if newer / pending offline sync)
     const localProg = loadLocalProgress();
+    const pendingLocal = hasPendingGistSync();
     const gistResult = await findOrPullGist(nextCfg);
     if (gistResult.gistId) nextCfg.gistId = gistResult.gistId;
 
-    if (gistResult.remote && (gistResult.remote.updatedAt || 0) >= (localProg.updatedAt || 0)) {
+    if (gistResult.remote && !pendingLocal && (gistResult.remote.updatedAt || 0) >= (localProg.updatedAt || 0)) {
+      progress = gistResult.remote;
+    } else if (gistResult.remote && (gistResult.remote.updatedAt || 0) > (localProg.updatedAt || 0)) {
       progress = gistResult.remote;
     } else {
       progress = localProg;
@@ -482,9 +773,10 @@
 
     // Ensure private Gist exists / stays up to date
     if (gistResult.supported) {
-      if (!gistResult.remote || (progress.updatedAt || 0) > (gistResult.remote.updatedAt || 0)) {
+      if (pendingLocal || !gistResult.remote || (progress.updatedAt || 0) > (gistResult.remote.updatedAt || 0)) {
         await pushProgressToGist();
       } else {
+        setPendingGistSync(false);
         setSyncIndicator("Gist synced");
       }
     } else {
@@ -493,11 +785,17 @@
 
     showUnlockedShell();
     renderAll();
-    return { total: problems.length, added: addedCount };
+
+    // Background-cache all notes & code files for full offline access
+    prefetchRepoFiles(problems, session);
+
+    return { total: problems.length, added: addedCount, offline: false };
   }
 
   function lockApp() {
     clearStoredConfig();
+    setPendingGistSync(false);
+    prefetchToken += 1;
     if (gistSaveTimer) clearTimeout(gistSaveTimer);
     session = null;
     problems = [];
@@ -1027,8 +1325,215 @@
   }
 
   // ===================================================================
-  // Reader Modal
+  // Reader Modal, Markdown + KaTeX Math, Font Scale & Code Wrap
   // ===================================================================
+
+  function applyReaderFontScale(scale) {
+    readerFontScale = Math.max(0.75, Math.min(1.5, Math.round(scale * 100) / 100));
+    document.documentElement.style.setProperty("--reader-font-scale", String(readerFontScale));
+    try {
+      localStorage.setItem(FONT_SCALE_KEY, String(readerFontScale));
+    } catch {
+      // ignore
+    }
+    const decBtn = document.getElementById("font-dec-btn");
+    const incBtn = document.getElementById("font-inc-btn");
+    if (decBtn) decBtn.disabled = readerFontScale <= 0.75;
+    if (incBtn) incBtn.disabled = readerFontScale >= 1.5;
+  }
+
+  function applyCodeWrapState(enabled) {
+    codeWrapEnabled = Boolean(enabled);
+    try {
+      localStorage.setItem(CODE_WRAP_KEY, codeWrapEnabled ? "1" : "0");
+    } catch {
+      // ignore
+    }
+
+    const codeWrap = document.getElementById("reader-code-wrap");
+    const toggleBtn = document.getElementById("toggle-wrap-btn");
+    if (codeWrap) {
+      codeWrap.classList.toggle("no-wrap", !codeWrapEnabled);
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = codeWrapEnabled ? "Wrap: On" : "Wrap: Off";
+      toggleBtn.setAttribute("aria-pressed", String(codeWrapEnabled));
+      toggleBtn.classList.toggle("is-active", codeWrapEnabled);
+    }
+
+    document.querySelectorAll("#reader-markdown .md-code-block").forEach((block) => {
+      block.classList.toggle("no-wrap", !codeWrapEnabled);
+      const btn = block.querySelector(".md-wrap-btn");
+      if (btn) {
+        btn.textContent = codeWrapEnabled ? "Wrap: On" : "Wrap: Off";
+        btn.setAttribute("aria-pressed", String(codeWrapEnabled));
+        btn.classList.toggle("is-active", codeWrapEnabled);
+      }
+    });
+  }
+
+  function toggleCodeWrap() {
+    applyCodeWrapState(!codeWrapEnabled);
+  }
+
+  function toggleReaderFullscreen(force) {
+    const modal = document.getElementById("reader-modal");
+    const sheet = document.getElementById("reader-sheet");
+    const btn = document.getElementById("reader-fullscreen-btn");
+    if (!modal || !sheet || !btn) return;
+    const next = typeof force === "boolean" ? force : !sheet.classList.contains("is-fullscreen");
+    modal.classList.toggle("is-fullscreen", next);
+    sheet.classList.toggle("is-fullscreen", next);
+    btn.setAttribute("aria-pressed", String(next));
+  }
+
+  function updateReaderProgress() {
+    const body = document.getElementById("reader-body");
+    const fill = document.getElementById("reader-progress-fill");
+    if (!body || !fill) return;
+    const maxScroll = body.scrollHeight - body.clientHeight;
+    const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (body.scrollTop / maxScroll) * 100)) : 0;
+    fill.style.width = `${pct}%`;
+  }
+
+  function renderMathExpression(expr, displayMode) {
+    const trimmed = expr.trim();
+    if (!window.katex) {
+      return `<span class="math-error">${escapeHtml(trimmed)}</span>`;
+    }
+    try {
+      const rendered = window.katex.renderToString(trimmed, {
+        displayMode,
+        throwOnError: false,
+        strict: false
+      });
+      return displayMode
+        ? `<div class="math-display">${rendered}</div>`
+        : `<span class="math-inline">${rendered}</span>`;
+    } catch {
+      return `<span class="math-error">${escapeHtml(trimmed)}</span>`;
+    }
+  }
+
+  function renderMarkdownWithMath(rawText) {
+    const codeTokens = [];
+    const mathTokens = [];
+
+    // 1. Protect fenced code blocks and inline code spans from math extraction
+    let text = String(rawText || "").replace(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g, (m) => {
+      const id = `ZZZCODE${codeTokens.length}ZZZ`;
+      codeTokens.push(m);
+      return id;
+    });
+
+    const pushMath = (expr, displayMode) => {
+      const id = `ZZZMATH${mathTokens.length}ZZZ`;
+      mathTokens.push({ expr, displayMode });
+      return displayMode ? `\n\n${id}\n\n` : id;
+    };
+
+    // 2. Extract display math ($$...$$ and \[...\])
+    text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => pushMath(expr, true));
+    text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => pushMath(expr, true));
+
+    // 3. Extract inline math (\(...\) and $...$)
+    text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, expr) => pushMath(expr, false));
+    text = text.replace(/(^|[^\\])\$(?!\s)([^\n$]+?)\$(?!\d)/g, (full, prefix, expr) => {
+      if (/\s$/.test(expr) || /\\$/.test(expr)) return full;
+      return `${prefix}${pushMath(expr, false)}`;
+    });
+
+    // 4. Restore code blocks/spans before Marked parses Markdown
+    text = text.replace(/ZZZCODE(\d+)ZZZ/g, (_, idx) => codeTokens[Number(idx)]);
+
+    let html = window.marked ? window.marked.parse(text) : `<pre>${escapeHtml(rawText)}</pre>`;
+
+    // 5. Unwrap <p> around standalone display math tokens and render KaTeX
+    html = html.replace(/<p>\s*(ZZZMATH(\d+)ZZZ)\s*<\/p>/g, (full, token, idx) => {
+      const item = mathTokens[Number(idx)];
+      return item && item.displayMode ? token : full;
+    });
+
+    html = html.replace(/ZZZMATH(\d+)ZZZ/g, (_, idx) => {
+      const item = mathTokens[Number(idx)];
+      return item ? renderMathExpression(item.expr, item.displayMode) : "";
+    });
+
+    return html;
+  }
+
+  function enhanceMarkdownDom(mdEl) {
+    // Wrap tables in responsive scroll container
+    mdEl.querySelectorAll("table").forEach((table) => {
+      if (table.parentElement && table.parentElement.classList.contains("md-table-wrap")) return;
+      const wrap = document.createElement("div");
+      wrap.className = "md-table-wrap";
+      table.parentNode.insertBefore(wrap, table);
+      wrap.appendChild(table);
+    });
+
+    // Highlight code blocks and attach Wrap + Copy toolbar
+    mdEl.querySelectorAll("pre").forEach((pre) => {
+      const code = pre.querySelector("code");
+      if (code && window.hljs) {
+        window.hljs.highlightElement(code);
+      }
+      if (pre.parentElement && pre.parentElement.classList.contains("md-code-block")) return;
+
+      let langLabel = "CODE";
+      if (code) {
+        const langClass = [...code.classList].find((c) => c.startsWith("language-"));
+        if (langClass) langLabel = langClass.replace("language-", "").toUpperCase();
+      }
+
+      const wrapper = document.createElement("div");
+      wrapper.className = `md-code-block${codeWrapEnabled ? "" : " no-wrap"}`;
+
+      const toolbar = document.createElement("div");
+      toolbar.className = "code-toolbar";
+
+      const left = document.createElement("div");
+      left.className = "code-toolbar-left";
+      const badge = document.createElement("span");
+      badge.className = "code-lang-badge";
+      badge.textContent = langLabel;
+      left.appendChild(badge);
+
+      const actions = document.createElement("div");
+      actions.className = "code-toolbar-actions";
+
+      const wrapBtn = document.createElement("button");
+      wrapBtn.type = "button";
+      wrapBtn.className = `code-action-btn md-wrap-btn${codeWrapEnabled ? " is-active" : ""}`;
+      wrapBtn.setAttribute("aria-pressed", String(codeWrapEnabled));
+      wrapBtn.title = "Toggle line wrapping";
+      wrapBtn.textContent = codeWrapEnabled ? "Wrap: On" : "Wrap: Off";
+      wrapBtn.addEventListener("click", toggleCodeWrap);
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "code-action-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.addEventListener("click", async () => {
+        const content = code ? code.textContent || "" : pre.textContent || "";
+        try {
+          await navigator.clipboard.writeText(content);
+          showToast("Code copied.");
+        } catch {
+          showToast("Could not copy automatically.");
+        }
+      });
+
+      actions.appendChild(wrapBtn);
+      actions.appendChild(copyBtn);
+      toolbar.appendChild(left);
+      toolbar.appendChild(actions);
+
+      pre.parentNode.insertBefore(wrapper, pre);
+      wrapper.appendChild(toolbar);
+      wrapper.appendChild(pre);
+    });
+  }
 
   async function openReader(problemId, tabIndex = 0) {
     const problem = problems.find((p) => p.id === problemId);
@@ -1042,8 +1547,10 @@
     document.getElementById("reader-title").textContent = problem.title;
     document.getElementById("reader-hard-btn").classList.toggle("is-hard", isHard(problem.id));
 
-    const markBtn = document.getElementById("reader-mark-btn");
-    markBtn.textContent = progress.revisedInCycle[problem.id] ? "Revise again" : "Mark revised";
+    const markLabel = document.getElementById("reader-mark-label");
+    if (markLabel) {
+      markLabel.textContent = progress.revisedInCycle[problem.id] ? "Revise again" : "Mark revised";
+    }
 
     const tabsEl = document.getElementById("reader-tabs");
     tabsEl.innerHTML = problem.files
@@ -1075,6 +1582,8 @@
     const mdEl = document.getElementById("reader-markdown");
     const codeWrap = document.getElementById("reader-code-wrap");
     const codeEl = document.getElementById("reader-code");
+    const innerEl = document.getElementById("reader-content-inner");
+    const bodyEl = document.getElementById("reader-body");
     const ghLink = document.getElementById("reader-github-link");
 
     const url = getGithubFileUrl(fileObj.path);
@@ -1089,30 +1598,39 @@
     loadingEl.textContent = `Loading ${fileObj.name}…`;
     mdEl.hidden = true;
     codeWrap.hidden = true;
+    if (bodyEl) bodyEl.scrollTop = 0;
+    updateReaderProgress();
 
     try {
       const text = await fetchFileContent(fileObj);
       loadingEl.hidden = true;
 
       if (fileObj.kind === "md") {
+        if (innerEl) innerEl.classList.remove("is-code-view");
         if (window.marked) {
-          mdEl.innerHTML = window.marked.parse(text);
-          if (window.hljs) {
-            mdEl.querySelectorAll("pre code").forEach((block) => window.hljs.highlightElement(block));
-          }
+          mdEl.innerHTML = renderMarkdownWithMath(text);
+          enhanceMarkdownDom(mdEl);
         } else {
           mdEl.textContent = text;
         }
         mdEl.hidden = false;
       } else {
+        if (innerEl) innerEl.classList.add("is-code-view");
+        document.getElementById("reader-code-lang").textContent = fileObj.ext.toUpperCase();
         document.getElementById("reader-code-filename").textContent = fileObj.name;
-        const langMap = { cpp: "cpp", cc: "cpp", cxx: "cpp", c: "cpp", h: "cpp", hpp: "cpp", py: "python", java: "java" };
+        const langMap = {
+          cpp: "cpp", cc: "cpp", cxx: "cpp", c: "cpp", h: "cpp", hpp: "cpp",
+          py: "python", java: "java", js: "javascript", ts: "typescript",
+          go: "go", rs: "rust"
+        };
         codeEl.className = `language-${langMap[fileObj.ext] || "cpp"}`;
         codeEl.textContent = text;
         codeEl.removeAttribute("data-highlighted");
         if (window.hljs) window.hljs.highlightElement(codeEl);
+        applyCodeWrapState(codeWrapEnabled);
         codeWrap.hidden = false;
       }
+      updateReaderProgress();
     } catch (err) {
       loadingEl.hidden = false;
       loadingEl.textContent = err.message || "Failed to load file.";
@@ -1136,6 +1654,10 @@
     if (lightSheet && darkSheet) {
       lightSheet.disabled = theme === "dark";
       darkSheet.disabled = theme !== "dark";
+    }
+    const meta = document.getElementById("theme-color-meta");
+    if (meta) {
+      meta.setAttribute("content", theme === "dark" ? "#14181d" : "#f4f1ea");
     }
     localStorage.setItem(THEME_KEY, theme);
   }
@@ -1244,6 +1766,11 @@
     // Sync button
     document.getElementById("sync-btn").addEventListener("click", async () => {
       if (!session) return;
+      if (!navigator.onLine) {
+        updateOnlineSyncIndicator();
+        showToast("You are offline. Changes are saved locally and will sync to Gist when online.");
+        return;
+      }
       const btn = document.getElementById("sync-btn");
       btn.classList.add("spinning");
       try {
@@ -1382,6 +1909,17 @@
     document.getElementById("reader-hard-btn").addEventListener("click", () => {
       if (activeReaderId) toggleHard(activeReaderId);
     });
+    document.getElementById("reader-fullscreen-btn").addEventListener("click", () => {
+      toggleReaderFullscreen();
+    });
+    document.getElementById("font-dec-btn").addEventListener("click", () => {
+      applyReaderFontScale(readerFontScale - 0.1);
+    });
+    document.getElementById("font-inc-btn").addEventListener("click", () => {
+      applyReaderFontScale(readerFontScale + 0.1);
+    });
+    document.getElementById("toggle-wrap-btn").addEventListener("click", toggleCodeWrap);
+    document.getElementById("reader-body").addEventListener("scroll", updateReaderProgress, { passive: true });
     document.getElementById("reader-mark-btn").addEventListener("click", () => {
       const id = activeReaderId;
       closeReader();
@@ -1397,14 +1935,41 @@
       }
     });
 
+    // Online / offline status & automatic Gist sync when reconnected
+    window.addEventListener("online", () => {
+      if (!isUnlocked || !session) return;
+      if (hasPendingGistSync()) {
+        pushProgressToGist().then((ok) => {
+          if (ok) showToast("Back online — synced progress to Gist.");
+        });
+      } else {
+        updateOnlineSyncIndicator();
+      }
+    });
+
+    window.addEventListener("offline", () => {
+      if (!isUnlocked) return;
+      updateOnlineSyncIndicator();
+    });
+
     // Laptop keyboard shortcuts
     document.addEventListener("keydown", (e) => {
       const modalOpen = !document.getElementById("reader-modal").hidden;
-      if (e.key === "Escape" && modalOpen) {
-        closeReader();
+      if (modalOpen) {
+        if (e.key === "Escape") {
+          closeReader();
+          return;
+        }
+        const tag = (e.target && e.target.tagName) || "";
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          if (e.key.toLowerCase() === "f") {
+            e.preventDefault();
+            toggleReaderFullscreen();
+          }
+        }
         return;
       }
-      if (!isUnlocked || modalOpen) return;
+      if (!isUnlocked) return;
 
       const tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1436,9 +2001,24 @@
   // Boot (stays locked unless a valid saved token authenticates)
   // ===================================================================
 
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {
+        // Service worker registration failed (e.g. non-HTTPS non-localhost)
+      });
+    });
+  }
+
   const savedTheme = localStorage.getItem(THEME_KEY)
     || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   applyTheme(savedTheme);
+
+  const savedScale = parseFloat(localStorage.getItem(FONT_SCALE_KEY) || "1");
+  applyReaderFontScale(Number.isFinite(savedScale) ? savedScale : 1);
+
+  const savedWrap = localStorage.getItem(CODE_WRAP_KEY);
+  applyCodeWrapState(savedWrap === null ? true : savedWrap === "1");
+
   bindEvents();
 
   const storedCfg = loadStoredConfig();
@@ -1449,9 +2029,30 @@
     document.getElementById("unlock-remember").checked = Boolean(storedCfg.remember);
     setStatus("unlock-status", "Restoring session…", "");
 
-    unlockAndSync(storedCfg).catch((err) => {
-      setStatus("unlock-status", err.message || "Session expired. Re-enter token.", "err");
-      document.getElementById("unlock-token").value = "";
-    });
+    (async () => {
+      const cachedOk = await unlockFromCache(storedCfg);
+      if (cachedOk) {
+        if (navigator.onLine) {
+          unlockAndSync(storedCfg).catch((err) => {
+            if (isAuthOrRepoError(err)) {
+              lockApp();
+              setStatus("unlock-status", err.message || "Session expired. Re-enter token.", "err");
+            } else {
+              updateOnlineSyncIndicator();
+            }
+          });
+        }
+        return;
+      }
+
+      try {
+        await unlockAndSync(storedCfg);
+      } catch (err) {
+        setStatus("unlock-status", err.message || "Session expired. Re-enter token.", "err");
+        if (isAuthOrRepoError(err)) {
+          document.getElementById("unlock-token").value = "";
+        }
+      }
+    })();
   }
 })();
