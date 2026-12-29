@@ -199,6 +199,99 @@
     });
   }
 
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let idx = 0;
+    let val = bytes;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx += 1;
+    }
+    return `${val < 10 && idx > 0 ? val.toFixed(1) : Math.round(val)} ${units[idx]}`;
+  }
+
+  async function getCachedFilesStats() {
+    const db = await openOfflineDb();
+    if (!db) return { count: 0, bytes: 0 };
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("files", "readonly");
+        const store = tx.objectStore("files");
+        const req = store.openCursor();
+        let count = 0;
+        let bytes = 0;
+        req.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (!cursor) {
+            resolve({ count, bytes });
+            return;
+          }
+          count += 1;
+          const content = cursor.value && cursor.value.content;
+          if (typeof content === "string") {
+            bytes += new Blob([content]).size;
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve({ count: 0, bytes: 0 });
+      } catch {
+        resolve({ count: 0, bytes: 0 });
+      }
+    });
+  }
+
+  async function clearCachedFilesStore() {
+    const db = await openOfflineDb();
+    if (!db) return;
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction("files", "readwrite");
+        tx.objectStore("files").clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  async function renderStorageStats() {
+    const el = document.getElementById("storage-summary");
+    if (!el) return;
+
+    const { count, bytes } = await getCachedFilesStats();
+    let localBytes = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || "";
+        localBytes += (k.length + v.length) * 2;
+      }
+    } catch {
+      // ignore
+    }
+
+    const parts = [
+      `Cached notes & code: ${count} file${count === 1 ? "" : "s"} (${formatBytes(bytes)})`,
+      `Progress & settings: ${formatBytes(localBytes)}`
+    ];
+
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        if (typeof est.usage === "number") {
+          const quotaText = typeof est.quota === "number" ? ` / ${formatBytes(est.quota)}` : "";
+          parts.push(`Total browser origin storage: ${formatBytes(est.usage)}${quotaText}`);
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    el.textContent = parts.join(" · ");
+  }
+
   function loadLocalProgress() {
     try {
       const raw = localStorage.getItem(PROGRESS_KEY);
@@ -551,6 +644,7 @@
     await Promise.all(Array.from({ length: Math.min(concurrency, toFetch.length) }, worker));
     if (token === prefetchToken && isUnlocked) {
       updateOnlineSyncIndicator();
+      renderStorageStats();
     }
   }
 
@@ -1370,6 +1464,7 @@
     document.getElementById("gh-gist").value = session.gistId || "";
     document.getElementById("gh-token").value = session.token || "";
     document.getElementById("gh-remember").checked = Boolean(session.remember);
+    renderStorageStats();
   }
 
   // ===================================================================
@@ -1951,6 +2046,20 @@
       saveProgress(true);
       renderAll();
       showToast("Progress reset.");
+    });
+
+    document.getElementById("refresh-storage-btn").addEventListener("click", () => {
+      renderStorageStats();
+      showToast("Storage usage refreshed.");
+    });
+
+    document.getElementById("clear-cache-btn").addEventListener("click", async () => {
+      if (!confirm("Clear all cached notes and code files from offline storage? Your progress and history will be kept.")) return;
+      prefetchToken += 1;
+      contentCache.clear();
+      await clearCachedFilesStore();
+      await renderStorageStats();
+      showToast("Cached notes cleared.");
     });
 
     // Reader controls
