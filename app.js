@@ -121,6 +121,14 @@
       return Promise.resolve(null);
     }
     dbPromise = new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      };
+      const timer = setTimeout(() => done(null), 1500);
       try {
         const req = indexedDB.open(IDB_NAME, IDB_VERSION);
         req.onupgradeneeded = () => {
@@ -132,10 +140,21 @@
             db.createObjectStore("files", { keyPath: "key" });
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          clearTimeout(timer);
+          done(req.result);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          done(null);
+        };
+        req.onblocked = () => {
+          clearTimeout(timer);
+          done(null);
+        };
       } catch {
-        resolve(null);
+        clearTimeout(timer);
+        done(null);
       }
     });
     return dbPromise;
@@ -212,31 +231,89 @@
   }
 
   async function getCachedFilesStats() {
+    const empty = { count: 0, bytes: 0, notesCount: 0, notesBytes: 0, codeCount: 0, codeBytes: 0, byFolder: [] };
     const db = await openOfflineDb();
-    if (!db) return { count: 0, bytes: 0 };
+    if (!db) return empty;
+
+    const pathMeta = new Map();
+    for (const p of problems) {
+      for (const f of p.files) {
+        pathMeta.set(f.path, { folder: p.folder, kind: f.kind });
+      }
+    }
+    const prefix = session ? `${session.repo}:${session.branch}:` : "";
+
     return new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (!settled) {
+          settled = true;
+          resolve(val);
+        }
+      };
+      const timer = setTimeout(() => done(empty), 2000);
+
       try {
         const tx = db.transaction("files", "readonly");
         const store = tx.objectStore("files");
         const req = store.openCursor();
         let count = 0;
         let bytes = 0;
+        let notesCount = 0;
+        let notesBytes = 0;
+        let codeCount = 0;
+        let codeBytes = 0;
+        const folderMap = new Map();
+
         req.onsuccess = (e) => {
           const cursor = e.target.result;
           if (!cursor) {
-            resolve({ count, bytes });
+            clearTimeout(timer);
+            const byFolder = [...folderMap.entries()]
+              .map(([folder, stats]) => ({ folder, ...stats }))
+              .sort((a, b) => b.bytes - a.bytes || a.folder.localeCompare(b.folder));
+            done({ count, bytes, notesCount, notesBytes, codeCount, codeBytes, byFolder });
             return;
           }
+
+          const rec = cursor.value || {};
+          const content = rec.content;
+          const size = typeof content === "string" ? new Blob([content]).size : 0;
+          const key = String(rec.key || "");
+          const relPath = prefix && key.startsWith(prefix)
+            ? key.slice(prefix.length)
+            : key.split(":").slice(2).join(":") || key;
+
+          const meta = pathMeta.get(relPath);
+          const isMd = meta ? meta.kind === "md" : /\.md$/i.test(relPath);
+          const folder = meta
+            ? meta.folder
+            : (relPath.includes("/") ? relPath.split("/").slice(0, -1).join(" / ") : "General");
+
           count += 1;
-          const content = cursor.value && cursor.value.content;
-          if (typeof content === "string") {
-            bytes += new Blob([content]).size;
+          bytes += size;
+          if (isMd) {
+            notesCount += 1;
+            notesBytes += size;
+          } else {
+            codeCount += 1;
+            codeBytes += size;
           }
+
+          const prev = folderMap.get(folder) || { count: 0, bytes: 0 };
+          prev.count += 1;
+          prev.bytes += size;
+          folderMap.set(folder, prev);
+
           cursor.continue();
         };
-        req.onerror = () => resolve({ count: 0, bytes: 0 });
+        req.onerror = () => {
+          clearTimeout(timer);
+          done(empty);
+        };
       } catch {
-        resolve({ count: 0, bytes: 0 });
+        clearTimeout(timer);
+        done(empty);
       }
     });
   }
@@ -256,11 +333,32 @@
     });
   }
 
-  async function renderStorageStats() {
-    const el = document.getElementById("storage-summary");
-    if (!el) return;
+  async function getSwCacheCount() {
+    if (typeof caches === "undefined") return 0;
+    try {
+      const names = await caches.keys();
+      let total = 0;
+      for (const name of names) {
+        const c = await caches.open(name);
+        const keys = await c.keys();
+        total += keys.length;
+      }
+      return total;
+    } catch {
+      return 0;
+    }
+  }
 
-    const { count, bytes } = await getCachedFilesStats();
+  async function renderStorageStats() {
+    const summaryEl = document.getElementById("storage-summary");
+    const breakdownEl = document.getElementById("storage-breakdown");
+    if (!summaryEl) return;
+
+    const [fileStats, swCount] = await Promise.all([
+      getCachedFilesStats(),
+      getSwCacheCount()
+    ]);
+
     let localBytes = 0;
     try {
       for (let i = 0; i < localStorage.length; i++) {
@@ -272,24 +370,70 @@
       // ignore
     }
 
-    const parts = [
-      `Cached notes & code: ${count} file${count === 1 ? "" : "s"} (${formatBytes(bytes)})`,
-      `Progress & settings: ${formatBytes(localBytes)}`
-    ];
-
+    let originUsageText = "—";
+    let originQuotaText = "";
     if (navigator.storage && navigator.storage.estimate) {
       try {
-        const est = await navigator.storage.estimate();
-        if (typeof est.usage === "number") {
-          const quotaText = typeof est.quota === "number" ? ` / ${formatBytes(est.quota)}` : "";
-          parts.push(`Total browser origin storage: ${formatBytes(est.usage)}${quotaText}`);
+        const est = await Promise.race([
+          navigator.storage.estimate(),
+          new Promise((r) => setTimeout(() => r(null), 1500))
+        ]);
+        if (est && typeof est.usage === "number") {
+          originUsageText = formatBytes(est.usage);
+          if (typeof est.quota === "number") {
+            originQuotaText = `of ${formatBytes(est.quota)}`;
+          }
         }
       } catch {
         // ignore
       }
     }
 
-    el.textContent = parts.join(" · ");
+    summaryEl.textContent =
+      `Total browser origin storage: ${originUsageText}${originQuotaText ? ` (${originQuotaText})` : ""}`;
+
+    if (!breakdownEl) return;
+    const totalFiles = problems.reduce((sum, p) => sum + p.files.length, 0);
+
+    breakdownEl.innerHTML = `
+      <div class="storage-cat-grid">
+        <div class="storage-cat-card">
+          <span class="storage-cat-label">Markdown notes</span>
+          <span class="storage-cat-value">${formatBytes(fileStats.notesBytes)}</span>
+          <span class="storage-cat-sub">${fileStats.notesCount} cached file${fileStats.notesCount === 1 ? "" : "s"}</span>
+        </div>
+        <div class="storage-cat-card">
+          <span class="storage-cat-label">Code files</span>
+          <span class="storage-cat-value">${formatBytes(fileStats.codeBytes)}</span>
+          <span class="storage-cat-sub">${fileStats.codeCount} cached file${fileStats.codeCount === 1 ? "" : "s"}</span>
+        </div>
+        <div class="storage-cat-card">
+          <span class="storage-cat-label">Progress &amp; settings</span>
+          <span class="storage-cat-value">${formatBytes(localBytes)}</span>
+          <span class="storage-cat-sub">${progress.history.length} history entries</span>
+        </div>
+        <div class="storage-cat-card">
+          <span class="storage-cat-label">Offline app shell</span>
+          <span class="storage-cat-value">${swCount} assets</span>
+          <span class="storage-cat-sub">${fileStats.count}${totalFiles ? ` / ${totalFiles}` : ""} repo files ready</span>
+        </div>
+      </div>
+      ${
+        fileStats.byFolder.length > 0
+          ? `<div class="storage-folder-list">
+              ${fileStats.byFolder
+                .map(
+                  (f) => `
+                <div class="storage-folder-row">
+                  <span class="storage-folder-name">${escapeHtml(f.folder)}</span>
+                  <span class="storage-folder-meta">${f.count} file${f.count === 1 ? "" : "s"} · ${formatBytes(f.bytes)}</span>
+                </div>`
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    `;
   }
 
   function loadLocalProgress() {
@@ -1817,6 +1961,9 @@
     document.querySelectorAll("[data-view]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.view === viewName);
     });
+    if (viewName === "settings") {
+      renderStorageStats();
+    }
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
