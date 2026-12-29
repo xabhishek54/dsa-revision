@@ -4,7 +4,7 @@
    - Never intercepts api.github.com (handled by app + IndexedDB cache)
    ===================================================================== */
 
-const APP_CACHE = "rev-tracker-shell-v1";
+const APP_CACHE = "rev-tracker-shell-v2";
 const CDN_CACHE = "rev-tracker-cdn-v1";
 
 const SHELL_ASSETS = [

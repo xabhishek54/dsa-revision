@@ -1657,7 +1657,7 @@
     }
     const meta = document.getElementById("theme-color-meta");
     if (meta) {
-      meta.setAttribute("content", theme === "dark" ? "#14181d" : "#f4f1ea");
+      meta.setAttribute("content", theme === "dark" ? "#14181d" : "#e6decb");
     }
     localStorage.setItem(THEME_KEY, theme);
   }
